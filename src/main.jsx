@@ -245,7 +245,7 @@ function Help() {
   return <div className="help-list">
     <p><Mouse size={19}/><span><strong>旋转和缩放</strong>拖动画面旋转，滚轮或双指缩放。</span></p>
     <p><Sparkles size={19}/><span><strong>星光绽放</strong>按住画面让星光散开，松手后回到树上。</span></p>
-    <p><Images size={19}/><span><strong>查看照片</strong>悬停或轻点相框可翻转拉近。用拇指和食指捏合可抓住照片，分开手指可放回。</span></p>
+    <p><Images size={19}/><span><strong>查看照片</strong>用食指、鼠标指向相框，或轻点相框即可展开。握拳、点击大图或按 Esc 收回。</span></p>
     <p><Hand size={19}/><span><strong>手势控制</strong>开启摄像头后，用食指移动光标，张开手掌或捏合绽放星光。</span></p>
   </div>
 }
@@ -399,7 +399,7 @@ function App() {
     setCameraStatus(tracking?'off':'loading')
     setTracking(!tracking)
   }
-  const gestureLabel={idle:'静待星光',burst:'绽放',hover:'悬停'}[status]
+  const gestureLabel={idle:'静待星光',burst:'绽放',photo:tracking?'握拳收回':'点击收回'}[status]
   return <div className="app" data-lite={lite} onPointerDownCapture={event=>{
     if(!event.target.closest('[data-sound-toggle]'))sound.unlock()
   }}>

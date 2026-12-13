@@ -119,8 +119,7 @@ export function makeGallery(reduce, renderer) {
   const root = new T.Group()
   const cards = new Map()
   const ray = new T.Raycaster()
-  const pointer = new T.Vector2(), anchor = new T.Vector2()
-  const releasePoint = new T.Vector2()
+  const pointer = new T.Vector2()
   const desired = new T.Vector3(), preview = new T.Vector3()
   const facing = new T.Quaternion(), desiredRotation = new T.Quaternion(), pitch = new T.Quaternion()
   const up = new T.Vector3(0, 1, 0)
@@ -129,10 +128,8 @@ export function makeGallery(reduce, renderer) {
   const frameModel = metalFrame(envMap, brushedMetal())
   const loader = new T.TextureLoader()
   const results = []
-  let hitTargets = [], hovered = null, grabbed = null, tapped = null, selected = null
-  let grabbedByHand = false, releasedPhoto = null, pinchLostAt = null
-  let lastHitAt = 0
-  let holdClock = 0
+  let hitTargets = [], selected = null, returning = null
+  let selectionAge = 0, returnDelay = 0
   let nextPosition = 0
 
   function update(items) {
@@ -157,7 +154,7 @@ export function makeGallery(reduce, renderer) {
       frame.box.userData.id = item.id
       group.add(frame.pivot)
       root.add(group)
-      const card = {...frame, group, home, index, angle, id: item.id, flipTime: 1}
+      const card = {...frame, group, home, index, angle, id: item.id}
       cards.set(item.id, card)
       loader.load(item.url, texture => {
         if (cards.get(item.id) !== card) {
@@ -180,11 +177,8 @@ export function makeGallery(reduce, renderer) {
       }, undefined, () => {})
     }
     hitTargets = [...cards.values()].map(card => card.box)
-    if (!cards.has(tapped)) tapped = null
-    if (!cards.has(hovered)) hovered = null
-    if (!cards.has(grabbed)) grabbed = null
-    if (!cards.has(releasedPhoto)) releasedPhoto = null
     if (!cards.has(selected)) selected = null
+    if (!cards.has(returning)) returning = null
   }
 
   function hitTest(camera, x, y) {
@@ -195,70 +189,53 @@ export function makeGallery(reduce, renderer) {
     return results[0]?.object.userData.id ?? null
   }
 
-  function tap(camera, x, y) {
+  function select(id) {
+    selected = id
+    selectionAge = 0
+    returning = null
+    returnDelay = 0
+  }
+
+  function dismiss() {
+    if (selected === null) return
+    returning = selected
+    selected = null
+    returnDelay = .5
+  }
+
+  function tap(camera, x, y, touch) {
+    // 鼠标移入后紧接着的单击仍算本次选择。
+    if (!touch && selected !== null && selectionAge < .4) return true
     const hit = hitTest(camera, x, y)
-    tapped = hit && hit !== tapped ? hit : null
-    return Boolean(hit)
+    if (hit !== null && hit !== selected) select(hit)
+    else if (selected !== null) dismiss()
+    else return false
+    return true
   }
 
   function frame(camera, input, time, dt, orbitAngle) {
-    // time 在“减少动效”模式下不推进，抓取宽限单独计时
-    holdClock += dt
-    if (grabbedByHand) {
-      if (input.pinch) pinchLostAt = null
-      else if (pinchLostAt === null) pinchLostAt = holdClock
-    }
-    // 手势识别偶尔会漏掉一帧捏合，短暂宽限内仍视为抓着照片
-    const pinchGrace = grabbedByHand && pinchLostAt !== null && holdClock - pinchLostAt < .1
-    const holding = grabbedByHand
-      ? input.hand && (input.pinch || pinchGrace)
-      : !input.hand && input.pinch
-    if (grabbed && !holding) {
-      if (grabbedByHand) {
-        releasedPhoto = grabbed
-        releasePoint.set(input.x, input.y)
-        hovered = null
+    // 命中一次即锁定。拉近后相框会离开原光标，不能再靠逐帧命中来保持展开。
+    returnDelay = Math.max(0, returnDelay - dt)
+    if (input.gesture === 'fist') {
+      dismiss()
+    } else if (selected !== null) {
+      selectionAge += dt
+    } else if (input.active && returnDelay === 0) {
+      const hit = hitTest(camera, input.x, input.y)
+      // 放回时先让光标离开原相框，避免松拳后又自动弹出。
+      if (hit !== returning) {
+        returning = null
+        if (hit !== null) select(hit)
       }
-      grabbed = null
-      grabbedByHand = false
-      pinchLostAt = null
     }
-    const target = !grabbed && input.active ? hitTest(camera, input.x, input.y) : null
-    if (input.hand && releasedPhoto && (input.pinch || (input.active && target !== releasedPhoto && releasePoint.distanceToSquared(pointer) > .14**2))) {
-      releasedPhoto = null
-    }
-    const canHover = input.active && !grabbed && !(input.hand && releasedPhoto)
-    const hit = canHover ? target : null
-    if (!canHover) {
-      hovered = null
-    } else if (hit) {
-      if (hit !== hovered) {
-        hovered = hit
-        anchor.copy(pointer)
-      }
-      lastHitAt = holdClock
-    } else if (hovered) {
-      // 手部光标有细微抖动，短暂丢失命中时保持悬停，避免照片刚碰到就回缩
-      const nearAnchor = anchor.distanceTo(pointer) < .2
-      if (!nearAnchor || holdClock - lastHitAt > .18) hovered = null
-    }
-    if (input.pinch && hovered && !grabbed) {
-      grabbed = hovered
-      grabbedByHand = Boolean(input.hand)
-      pinchLostAt = null
-    }
-    const selection = tapped || grabbed || hovered
-    if (selection && selection !== selected && !reduce) cards.get(selection).flipTime = 0
-    selected = selection
 
     root.getWorldQuaternion(facing).invert().multiply(camera.quaternion)
-    if (selected) {
+    if (selected !== null) {
       preview.set(.10, -.14, -5.4).applyQuaternion(camera.quaternion).add(camera.position)
       root.worldToLocal(preview)
     }
 
-    const movement = 1 - Math.exp(-dt * 5.6)
-    const alignment = 1 - Math.exp(-dt * 9)
+    const movement = 1 - Math.exp(-dt * 9)
     for (const card of cards.values()) {
       const active = card.id === selected
       desired.copy(card.home)
@@ -267,20 +244,15 @@ export function makeGallery(reduce, renderer) {
       const tilt = active ? 0 : Math.sin(orbitAngle + card.angle) * .36
       desiredRotation.copy(facing).multiply(pitch.setFromAxisAngle(up, tilt))
       card.group.position.lerp(desired, movement)
-      card.group.quaternion.slerp(desiredRotation, alignment)
-      card.group.scale.setScalar(T.MathUtils.damp(card.group.scale.x, active ? 1.3 : .87, 5.6, dt))
-
-      if (card.flipTime < 1) {
-        card.flipTime = Math.min(1, card.flipTime + dt / .76)
-        const eased = T.MathUtils.smoothstep(card.flipTime, 0, 1)
-        card.pivot.rotation.y = eased < 1 ? eased * turn : 0
-      }
+      card.group.quaternion.slerp(desiredRotation, movement)
+      const scale = active ? 1.3 : .87
+      card.group.scale.setScalar(T.MathUtils.lerp(card.group.scale.x, scale, movement))
     }
-    return Boolean(selected)
+    return selected !== null
   }
 
   return {
-    root, update, frame, tap,
+    root, update, frame, tap, dismiss,
     dispose() {
       update([])
       frameModel.dispose()

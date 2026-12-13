@@ -176,13 +176,13 @@ export function createWorld(element, options) {
     if(!rect.width || !rect.height)return
     mouse.x=(event.clientX-rect.left)/rect.width*2-1
     mouse.y=1-(event.clientY-rect.top)/rect.height*2
-    mouse.active=event.clientX>=rect.left && event.clientX<=rect.right && event.clientY>=rect.top && event.clientY<=rect.bottom
+    mouse.active=activePointer===null && event.pointerType!=='touch' && event.clientX>=rect.left && event.clientX<=rect.right && event.clientY>=rect.top && event.clientY<=rect.bottom
   }
   const down=event=>{
     if(event.button!==0 || activePointer!==null)return
     activePointer=event.pointerId
     coordinates(event)
-    if(event.pointerType==='touch' && gallery.tap(camera,mouse.x,mouse.y)) {
+    if(gallery.tap(camera,mouse.x,mouse.y,event.pointerType==='touch')) {
       mouse.active=false
       return
     }
@@ -194,6 +194,7 @@ export function createWorld(element, options) {
     mouse.pinch=false
     if(event.pointerType==='touch' || event.type==='pointercancel')mouse.active=false
   }
+  const keydown=event=>{ if(event.key==='Escape')gallery.dismiss() }
   const leave=()=>{ mouse.active=false }
   const blur=()=>{ activePointer=null; mouse.active=false; mouse.pinch=false }
   surface.addEventListener('pointermove',coordinates)
@@ -202,6 +203,7 @@ export function createWorld(element, options) {
   window.addEventListener('pointerup',up)
   window.addEventListener('pointercancel',up)
   window.addEventListener('blur',blur)
+  window.addEventListener('keydown',keydown)
   function resize() {
     const w=element.clientWidth,h=element.clientHeight
     if(!w||!h)return
@@ -236,7 +238,7 @@ export function createWorld(element, options) {
     controls.update()
     const current=hand.current
     const control=current.present && !mouse.pinch
-      ? {x:current.x*2-1,y:1-current.y*2,active:current.gesture!=='fist',pinch:current.gesture==='pinch',hand:true}
+      ? {x:current.x*2-1,y:1-current.y*2,active:current.gesture!=='open',gesture:current.gesture}
       : mouse
     const handBurst=current.present && (current.gesture==='pinch'||current.gesture==='open')
     const burst=mouse.pinch || handBurst
@@ -253,9 +255,11 @@ export function createWorld(element, options) {
     snow.material.uniforms.pixels.value=pixels
     sky.uniforms.time.value=time
     field.ringMaterial.opacity=.18+Math.sin(time*.8)*.045
-    const hovered=gallery.frame(camera,control,time,dt,tree.root.rotation.y)
-    const next=burst?'burst':hovered?'hover':'idle'
-    if(next!==status){status=next;onStatus(next);surface.style.cursor=burst?'grabbing':hovered?'pointer':'grab'}
+    const viewing=gallery.frame(camera,control,time,dt,tree.root.rotation.y)
+    // 只在鼠标移动时拾取，避免旋转的相框经过静止光标时自动展开。
+    mouse.active=false
+    const next=viewing?'photo':burst?'burst':'idle'
+    if(next!==status){status=next;onStatus(next);surface.style.cursor=viewing?'pointer':burst?'grabbing':'grab'}
     if(composer)composer.render(dt)
     else {worldPass.renderToScreen=true;worldPass.render(renderer,null,null)}
   }
@@ -275,6 +279,7 @@ export function createWorld(element, options) {
       window.removeEventListener('pointerup',up)
       window.removeEventListener('pointercancel',up)
       window.removeEventListener('blur',blur)
+      window.removeEventListener('keydown',keydown)
       effects.dispose()
       gallery.dispose()
       sky.dispose()
